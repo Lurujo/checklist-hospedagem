@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Checklist de hospedagem</title>
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--ink:#1d2420;--mute:#66706a;--line:#e2e0d8;--ok:#2f7d52}
+@media (prefers-color-scheme:dark){:root{--bg:#131614;--card:#1c211e;--ink:#eceee9;--mute:#9aa59e;--line:#2e3531;--ok:#5fbf8a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif}
+main{max-width:560px;margin:0 auto;padding:16px}
+h1{font-size:1.3rem;margin:4px 0 12px}
+h2{font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);margin:20px 0 6px}
+select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px}
+.row{display:flex;gap:8px}.row select{flex:1;min-width:0}
+progress{width:100%;height:10px;accent-color:var(--ok);margin-top:12px}
+#count,#status{color:var(--mute);font-size:.85rem}
+.filtro{display:flex;gap:6px;margin-top:10px}
+.filtro button{flex:1;padding:7px}
+.filtro button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+label{display:flex;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:6px}
+input{width:22px;height:22px;flex:none;accent-color:var(--ok)}
+label span{flex:1}label small{color:var(--mute)}
+input:checked+span{text-decoration:line-through;color:var(--mute)}
+</style>
+</head>
+<body>
+<main>
+<h1>Checklist de hospedagem</h1>
+<div class="row">
+  <select id="stay" aria-label="Hospedagem"></select>
+  <button id="add">+ Nova</button>
+</div>
+<progress id="bar" value="0" max="1"></progress>
+<div id="count"></div>
+<div class="filtro" id="filtro"></div>
+<div id="list"></div>
+<p id="status" role="status"></p>
+</main>
+<script>
+"use strict";
+const TASKS = [
+ ["Reserva","Lançar a reserva na planilha","Lucas"],
+ ["Reserva","Enviar mensagem de boas-vindas","Lucas"],
+ ["Reserva","Agendar a faxina","Tamara"],
+ ["Antes","Avisar: ladeira, escada, vaga pequena e sem ar","Lucas"],
+ ["Antes","Faxina feita","Tamara"],
+ ["Antes","Roupa de cama e toalhas limpas","Tamara"],
+ ["Antes","Repor papel higiênico, sabonete, café e sacos de lixo","Tamara"],
+ ["Antes","Testar chuveiro, geladeira, ventilador e Wi-Fi","Tamara"],
+ ["Antes","Pôr a chave no cofre e testar o código","Tamara"],
+ ["Antes","Enviar o código e as instruções de chegada","Lucas"],
+ ["Durante","Confirmar que o hóspede entrou","Lucas"],
+ ["Durante","Perguntar no 1º dia se está tudo bem","Lucas"],
+ ["Saída","Lembrar o checkout até 11h (na véspera)","Lucas"],
+ ["Saída","Recolher a chave e conferir danos e esquecidos","Tamara"],
+ ["Saída","Faxina e lavagem da roupa","Tamara"],
+ ["Saída","Trocar o código do cofre","Tamara"],
+ ["Depois","Avaliar o hóspede","Lucas"],
+ ["Depois","Pedir avaliação ao hóspede","Lucas"],
+ ["Depois","Lançar os custos na planilha","Lucas"]
+];
+const $ = id => document.getElementById(id);
+const store = {
+  get(k){ try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k,v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+
+// O endereço de sincronização vem no link (#s=...), para não ficar no código público.
+const fromLink = new URLSearchParams(location.hash.slice(1)).get("s");
+if (fromLink && fromLink.startsWith("https://script.google.com/")) store.set("sync", fromLink);
+const SYNC = store.get("sync");
+
+let data = store.get(SYNC ? "cache" : "local") ||
+  { tasks: TASKS, stays: [{ name: "Jardim 29/12 a 02/01", done: [] }] };
+let current = data.stays.length - 1;
+let who = store.get("who") || "Todos";
+let pending = 0;
+
+const save = () => store.set(SYNC ? "cache" : "local", data);
+const status = t => $("status").textContent = t;
+
+async function call(body){
+  const res = await fetch(SYNC, body ? { method: "POST", body: JSON.stringify(body) } : {});
+  const json = await res.json();
+  if (json.error) throw new Error(json.error);
+  return json;
+}
+function apply(json){
+  const name = data.stays[current]?.name;
+  data = json;
+  const i = data.stays.findIndex(s => s.name === name);
+  current = i >= 0 ? i : data.stays.length - 1;
+  save(); render();
+}
+async function refresh(){
+  if (!SYNC) return status("Modo local: as marcações ficam só neste aparelho.");
+  if (pending) return;
+  try { const j = await call(); if (!pending) apply(j); status("Sincronizado com a planilha."); }
+  catch { status("Sem conexão com a planilha. Mostrando a última versão salva."); }
+}
+
+function render(){
+  $("stay").replaceChildren(...data.stays.map((s,i) => new Option(s.name, i, false, i === current)));
+  $("filtro").replaceChildren(...["Todos","Lucas","Tamara"].map(n => {
+    const b = document.createElement("button");
+    b.textContent = n; b.setAttribute("aria-pressed", n === who);
+    b.onclick = () => { who = n; store.set("who", n); render(); };
+    return b;
+  }));
+  const done = data.stays[current]?.done || [];
+  const out = []; let step = "";
+  data.tasks.forEach(([etapa, texto, quem], i) => {
+    if (who !== "Todos" && quem !== who) return;
+    if (etapa !== step) { const h = document.createElement("h2"); h.textContent = step = etapa; out.push(h); }
+    const label = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox"; box.checked = !!done[i];
+    box.onchange = () => toggle(i, box.checked);
+    const span = document.createElement("span"); span.textContent = texto;
+    const small = document.createElement("small"); small.textContent = quem;
+    label.append(box, span, small); out.push(label);
+  });
+  $("list").replaceChildren(...out);
+  const n = data.tasks.filter((_,i) => done[i]).length;
+  $("bar").max = data.tasks.length; $("bar").value = n;
+  $("count").textContent = n + " de " + data.tasks.length + " feitas";
+}
+
+async function toggle(i, value){
+  const stay = data.stays[current];
+  stay.done[i] = value; save(); render();
+  if (!SYNC) return;
+  pending++; status("Salvando...");
+  try { await call({ action: "toggle", stay: stay.name, task: data.tasks[i][1], value }); status("Salvo na planilha."); }
+  catch { stay.done[i] = !value; save(); render(); status("Não salvou. Confira a internet e marque de novo."); }
+  finally { pending--; }
+}
+
+$("stay").onchange = e => { current = +e.target.value; render(); };
+$("add").onclick = async () => {
+  const name = (prompt("Casa e datas (ex.: Varanda 10/01 a 14/01)") || "").trim();
+  if (!name) return;
+  if (data.stays.some(s => s.name === name)) return status("Já existe uma hospedagem com esse nome.");
+  if (!SYNC) {
+    data.stays.push({ name, done: [] }); current = data.stays.length - 1; save(); render(); return;
+  }
+  status("Criando...");
+  try { const j = await call({ action: "add", name }); apply(j); current = data.stays.findIndex(s => s.name === name); if (current < 0) current = data.stays.length - 1; render(); status("Hospedagem criada."); }
+  catch { status("Não deu para criar. Tente de novo."); }
+};
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+render(); refresh();
+</script>
+</body>
+</html>
