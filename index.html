@@ -31,7 +31,6 @@ input:checked+span{text-decoration:line-through;color:var(--mute)}
 <h1>Checklist de hospedagem</h1>
 <div class="row">
   <select id="stay" aria-label="Hospedagem"></select>
-  <button id="add">+ Nova</button>
 </div>
 <progress id="bar" value="0" max="1"></progress>
 <div id="count"></div>
@@ -75,7 +74,15 @@ const SYNC = store.get("sync");
 
 let data = store.get(SYNC ? "cache" : "local") ||
   { tasks: TASKS, stays: [{ name: "Jardim 29/12 a 02/01", done: [] }] };
-let current = data.stays.length - 1;
+// Abre na hospedagem atual ou na próxima; a escolha manual é mantida.
+function pick(){
+  const d = new Date(), hoje = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
+  let best = -1;
+  data.stays.forEach((s, i) => { if (s.end >= hoje && (best < 0 || s.end < data.stays[best].end)) best = i; });
+  return best >= 0 ? best : data.stays.length - 1;
+}
+let chosen = null;
+let current = pick();
 let who = store.get("who") || "Todos";
 let pending = 0;
 
@@ -89,10 +96,9 @@ async function call(body){
   return json;
 }
 function apply(json){
-  const name = data.stays[current]?.name;
   data = json;
-  const i = data.stays.findIndex(s => s.name === name);
-  current = i >= 0 ? i : data.stays.length - 1;
+  const i = data.stays.findIndex(s => s.name === chosen);
+  current = i >= 0 ? i : pick();
   save(); render();
 }
 async function refresh(){
@@ -131,6 +137,7 @@ function render(){
 
 async function toggle(i, value){
   const stay = data.stays[current];
+  if (!stay) return;
   stay.done[i] = value; save(); render();
   if (!SYNC) return;
   pending++; status("Salvando...");
@@ -139,18 +146,7 @@ async function toggle(i, value){
   finally { pending--; }
 }
 
-$("stay").onchange = e => { current = +e.target.value; render(); };
-$("add").onclick = async () => {
-  const name = (prompt("Casa e datas (ex.: Varanda 10/01 a 14/01)") || "").trim();
-  if (!name) return;
-  if (data.stays.some(s => s.name === name)) return status("Já existe uma hospedagem com esse nome.");
-  if (!SYNC) {
-    data.stays.push({ name, done: [] }); current = data.stays.length - 1; save(); render(); return;
-  }
-  status("Criando...");
-  try { const j = await call({ action: "add", name }); apply(j); current = data.stays.findIndex(s => s.name === name); if (current < 0) current = data.stays.length - 1; render(); status("Hospedagem criada."); }
-  catch { status("Não deu para criar. Tente de novo."); }
-};
+$("stay").onchange = e => { current = +e.target.value; chosen = data.stays[current].name; render(); };
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 render(); refresh();
 </script>
